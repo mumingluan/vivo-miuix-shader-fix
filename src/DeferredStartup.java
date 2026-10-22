@@ -7,7 +7,10 @@ import java.lang.reflect.Method;
 public final class DeferredStartup {
     private static final long WAIT_NANOS = 5_000_000_000L;
     private static final long RETRY_MILLIS = 25;
-    private static final long SETTLE_MILLIS = 1000;
+    private static final long SETTLE_MILLIS = 150;
+    private static final long REFRESH_DELAY_MILLIS = 120;
+    private static final long REFRESH_RETRY_MILLIS = 180;
+    private static final int MAX_REFRESH_ATTEMPTS = 5;
     private static boolean started;
     private static volatile String status = "not scheduled";
     private DeferredStartup() { }
@@ -17,7 +20,7 @@ public final class DeferredStartup {
     interface Callbacks {
         boolean initialize();
         void report(String message);
-        void refresh() throws Exception;
+        boolean refresh() throws Exception;
     }
 
     public static void schedule() {
@@ -29,10 +32,7 @@ public final class DeferredStartup {
                 return result;
             }
             public void report(String message) { status = message; DeferredStartup.report(message); }
-            public void refresh() throws Exception {
-                boolean refreshed = ShaderRefresh.refresh();
-                report(refreshed ? "Installed; refreshed the initial Activity" : "Installed; no focused Activity to refresh");
-            }
+            public boolean refresh() throws Exception { return ShaderRefresh.refresh(); }
         });
     }
 
@@ -53,13 +53,12 @@ public final class DeferredStartup {
                     Class<?> handler = Class.forName("android.os.Handler", false, null);
                     Constructor<?> constructor = handler.getConstructor(looper);
                     Object queue = constructor.newInstance(main);
-                    Method post = handler.getMethod("post", Runnable.class);
                     Method later = handler.getMethod("postDelayed", Runnable.class, long.class);
                     Class<?> thread = Class.forName("android.app.ActivityThread", false, null);
                     Method application = thread.getDeclaredMethod("currentApplication");
                     application.setAccessible(true);
                     final Object targetQueue = queue;
-                    final Method enqueue = later, current = application, dispatch = post;
+                    final Method enqueue = later, current = application;
                     Runnable task = new Runnable() {
                         public void run() {
                             try {
@@ -73,9 +72,6 @@ public final class DeferredStartup {
                                 if (!"org.lsposed.manager.App".equals(app.getClass().getName())) {
                                     callbacks.report("Startup skipped for ordinary Shell Application"); return;
                                 }
-                                // Application publication precedes the rest of
-                                // LSPosed's startup. Probe from a fresh JNI frame
-                                // after that early main-thread work has settled.
                                 Thread initializer = new Thread(new Runnable() {
                                     public void run() {
                                         try {
@@ -85,14 +81,27 @@ public final class DeferredStartup {
                                                 callbacks.report("Deferred shader initialization refused");
                                                 return;
                                             }
-                                            // The first composition may have cached a converted Shader
-                                            // while startup was settling. Rebuild it once, on main.
-                                            if (!Boolean.TRUE.equals(dispatch.invoke(targetQueue, new Runnable() {
+                                            class RefreshRetry implements Runnable {
+                                                private int attempt;
                                                 public void run() {
-                                                    try { callbacks.refresh(); }
-                                                    catch (Throwable failure) { callbacks.report("Shader installed; Activity refresh unavailable: " + failure); }
+                                                    try {
+                                                        if (callbacks.refresh()) {
+                                                            callbacks.report("Installed; refreshed the initial Activity");
+                                                            return;
+                                                        }
+                                                        if (attempt++ < MAX_REFRESH_ATTEMPTS && System.nanoTime() < deadline) {
+                                                            enqueue.invoke(targetQueue, this, REFRESH_RETRY_MILLIS);
+                                                        } else {
+                                                            callbacks.report("Installed; no focused Activity to refresh");
+                                                        }
+                                                    } catch (Throwable failure) {
+                                                        callbacks.report("Shader installed; Activity refresh unavailable: " + failure);
+                                                    }
                                                 }
-                                            }))) callbacks.report("Shader installed; main queue rejected Activity refresh");
+                                            }
+                                            if (!Boolean.TRUE.equals(enqueue.invoke(targetQueue,
+                                                    new RefreshRetry(), REFRESH_DELAY_MILLIS)))
+                                                callbacks.report("Shader installed; main queue rejected Activity refresh");
                                         } catch (Throwable failure) { callbacks.report("Settled shader initialization error: " + failure); }
                                     }
                                 }, "VivoMiuixShaderInit");
@@ -101,7 +110,7 @@ public final class DeferredStartup {
                             } catch (Throwable failure) { callbacks.report("Deferred shader initialization error: " + failure); }
                         }
                     };
-                    if (!Boolean.TRUE.equals(post.invoke(queue, task))) callbacks.report("Startup main queue rejected task");
+                    if (!Boolean.TRUE.equals(enqueue.invoke(queue, task, 0L))) callbacks.report("Startup main queue rejected task");
                 } catch (Throwable failure) { callbacks.report("Startup handoff unavailable: " + failure); }
             }
         }, "VivoMiuixShaderInit");

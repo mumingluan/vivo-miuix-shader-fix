@@ -13,9 +13,9 @@ public final class ShaderRefresh {
         Class<?> activityClass = Class.forName("android.app.Activity", false, null);
         Object thread = threadClass.getMethod("currentActivityThread").invoke(null);
         if (thread == null) return false;
-        Method focused = activityClass.getMethod("hasWindowFocus");
         Method finishing = activityClass.getMethod("isFinishing");
         Method destroyed = activityClass.getMethod("isDestroyed");
+        Method window = activityClass.getMethod("getWindow");
         Class<?> looperClass = Class.forName("android.os.Looper", false, null);
         Object main = looperClass.getMethod("getMainLooper").invoke(null);
         if (main == null || main != looperClass.getMethod("myLooper").invoke(null))
@@ -33,7 +33,10 @@ public final class ShaderRefresh {
                     field.setAccessible(true);
                     final Object activity = field.get(record);
                     if (activity == null || Boolean.TRUE.equals(finishing.invoke(activity)) ||
-                        Boolean.TRUE.equals(destroyed.invoke(activity)) || !Boolean.TRUE.equals(focused.invoke(activity))) continue;
+                        Boolean.TRUE.equals(destroyed.invoke(activity))) continue;
+                    if (window.invoke(activity) == null) continue;
+                    // During the vivo launch overlay the manager window may not have focus yet,
+                    // but it is already attached. Recreate it once so the first frame uses the hook.
                     recreate.invoke(activity);
                     return true;
                 }

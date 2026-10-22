@@ -47,7 +47,7 @@ public class DeferredStartupTest {
   DeferredStartup.Callbacks cb=new DeferredStartup.Callbacks(){
    public boolean initialize(){check(ActivityThread.app instanceof org.lsposed.manager.App,"application not ready");calls++;return !mode.equals("refuse");}
    public void report(String message){report=message;}
-   public void refresh(){check(Thread.currentThread().getName().equals("main"),"refresh not on main");refreshes++;}
+   public boolean refresh(){check(Thread.currentThread().getName().equals("main"),"refresh not on main");refreshes++;return true;}
   };
   DeferredStartup.start(cb);DeferredStartup.start(cb);
   if(mode.equals("looper-delay")){Thread.sleep(80);check(calls==0,"early Looper");Looper.main=new Looper();}
