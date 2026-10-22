@@ -14,7 +14,8 @@
 #include <vector>
 #include <array>
 #include "jni_entry_probe.hpp"
-#include "zygisk.hpp"
+#include "payload_api.hpp"
+#include "payload_version.h"
 #include "lsplant.hpp"
 #include "dobby.h"
 #include "hook_dex.h"
@@ -107,8 +108,8 @@ public:
     }
 };
 
-__attribute__((noinline)) jint probeFirst(JNIEnv *, jobject, jint value) { return value ^ 0x13579; }
-__attribute__((noinline)) jint probeSecond(JNIEnv *, jobject, jint value) { return value + 0x2468; }
+__attribute__((noinline)) jdouble probeFirst(JNIEnv *, jobject, jlong value,jlong,jlong,jlong,jlong,jlong,jlong,jlong,jlong,jlong,jlong,jlong,jlong,jlong,jlong,jlong) { return static_cast<jdouble>(value ^ 0x13579); }
+__attribute__((noinline)) jdouble probeSecond(JNIEnv *, jobject, jlong value,jlong,jlong,jlong,jlong,jlong,jlong,jlong,jlong,jlong,jlong,jlong,jlong,jlong,jlong,jlong) { return static_cast<jdouble>(value + 0x2468); }
 
 bool installed = false;
 bool check(JNIEnv *env, const char *step) {
@@ -153,9 +154,11 @@ bool install(JNIEnv *env) {
         (namedQuick && reinterpret_cast<uintptr_t>(namedQuick) != quick)) {
         LOG("Missing/ambiguous generic JNI predicate contract"); return false;
     }
+    // Avoid FindBootJniStub's precompiled shared ABI stubs. These witnesses
+    // must use the verified generic JNI entry, rather than arbitrary OAT code.
     JNINativeMethod registrations[] = {
-        {const_cast<char *>("first"), const_cast<char *>("(I)I"), reinterpret_cast<void *>(probeFirst)},
-        {const_cast<char *>("second"), const_cast<char *>("(I)I"), reinterpret_cast<void *>(probeSecond)}
+        {const_cast<char *>("first"), const_cast<char *>("(JJJJJJJJJJJJJJJJ)D"), reinterpret_cast<void *>(probeFirst)},
+        {const_cast<char *>("second"), const_cast<char *>("(JJJJJJJJJJJJJJJJ)D"), reinterpret_cast<void *>(probeSecond)}
     };
     std::array<lsplant::NativeMethodProbe, 4> probes{};
     const char* probeClasses[]={"com.axuan.vivomiuix.RuntimeLayoutProbe","com.axuan.vivomiuix.RuntimeLayoutPeer"};
@@ -172,7 +175,8 @@ bool install(JNIEnv *env) {
       for (size_t i = 0; i < 2; ++i) {
         auto id = env->GetMethodID(probeClass, registrations[i].name, registrations[i].signature);
         if (!check(env, "native probe lookup") || !id) return false;
-        auto value = env->CallIntMethod(probeObject, id, jint(7));
+        jvalue arguments[16]{}; arguments[0].j = 7;
+        auto value = env->CallDoubleMethodA(probeObject, id, arguments);
         if (!check(env, "native probe invocation") || value != (i == 0 ? (7 ^ 0x13579) : (7 + 0x2468))) return false;
         probes[group*2+i] = {env->ToReflectedMethod(probeClass, id, false), registrations[i].fnPtr,
                      reinterpret_cast<void *>(quick),probeClass};
@@ -221,6 +225,17 @@ bool install(JNIEnv *env) {
         LOG("Incomplete caller deoptimization; hook removed=%d", removed);
         return false;
     }
+    // Check the real call path in this ART/LSPosed process, not only LSPlant's
+    // hook registry. Another runtime integration may have restored the entry.
+    auto verify = env->GetStaticMethodID(helper, "verify", "(Ljava/lang/reflect/Method;)Z");
+    bool verifierReady = check(env, "RuntimeShader verifier lookup") && verify;
+    bool verified = verifierReady && env->CallStaticBooleanMethod(helper, verify, target);
+    verified = check(env, "RuntimeShader identity check") && verified;
+    if (!verified) {
+        bool removed = lsplant::UnHook(env, target);
+        LOG("RuntimeShader call did not reach hook; removed=%d", removed);
+        return false;
+    }
     // Keep generated classes and the callback's backup alive throughout this process.
     env->NewGlobalRef(loader); env->NewGlobalRef(hooker); env->NewGlobalRef(backup);
     installed = true;
@@ -261,28 +276,6 @@ bool scheduleInstall(JNIEnv *env) {
     return check(env, "startup scheduling");
 }
 
-class Module : public zygisk::ModuleBase {
-    zygisk::Api *api_ = nullptr;
-    JNIEnv *env_ = nullptr;
-    bool target_ = false;
-public:
-    void onLoad(zygisk::Api *api, JNIEnv *env) override { api_ = api; env_ = env; }
-    void preAppSpecialize(zygisk::AppSpecializeArgs *args) override {
-        auto name = env_->GetStringUTFChars(args->nice_name, nullptr);
-        target_ = args->uid % 100000 == 2000 && !strcmp(name, "com.android.shell");
-        env_->ReleaseStringUTFChars(args->nice_name, name);
-        if (!target_) api_->setOption(zygisk::Option::DLCLOSE_MODULE_LIBRARY);
-    }
-    void postAppSpecialize(const zygisk::AppSpecializeArgs *) override {
-        if (target_) {
-            LOG("Target Shell process pid=%d; deferring shader setup until Application is ready", getpid());
-            if (!scheduleInstall(env_)) LOG("Unable to schedule shader initialization");
-        }
-    }
-    void preServerSpecialize(zygisk::ServerSpecializeArgs *) override {
-        api_->setOption(zygisk::Option::DLCLOSE_MODULE_LIBRARY);
-    }
-};
 } // namespace
 
 // Same initialization path, for a one-process live test without restarting zygote.
@@ -296,4 +289,7 @@ extern "C" __attribute__((visibility("default"))) bool vivo_shader_fix_schedule_
     return scheduleInstall(env);
 }
 
-REGISTER_ZYGISK_MODULE(Module)
+extern "C" __attribute__((visibility("default"))) const VivoMiuixPayloadApi *vivo_miuix_payload_api_v1() {
+    static const VivoMiuixPayloadApi api{kVivoMiuixPayloadAbi, sizeof(VivoMiuixPayloadApi), VIVO_MIUIX_PAYLOAD_VERSION, scheduleInstall};
+    return &api;
+}

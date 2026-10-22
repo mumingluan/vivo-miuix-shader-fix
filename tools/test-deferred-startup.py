@@ -38,7 +38,7 @@ test=out/'src/com/axuan/vivomiuix/DeferredStartupTest.java';test.parent.mkdir(pa
 test.write_text('''package com.axuan.vivomiuix;
 import android.os.*;import android.app.*;import java.util.concurrent.*;
 public class DeferredStartupTest {
- static volatile int calls;static volatile String report;
+ static volatile int calls,refreshes;static volatile String report;
  static void check(boolean v,String m){if(!v)throw new AssertionError(m);}
  public static void main(String[] args)throws Exception {
   final String mode=args[0];Looper.main=mode.equals("looper-delay")?null:new Looper();
@@ -47,11 +47,12 @@ public class DeferredStartupTest {
   DeferredStartup.Callbacks cb=new DeferredStartup.Callbacks(){
    public boolean initialize(){check(ActivityThread.app instanceof org.lsposed.manager.App,"application not ready");calls++;return !mode.equals("refuse");}
    public void report(String message){report=message;}
+   public void refresh(){check(Thread.currentThread().getName().equals("main"),"refresh not on main");refreshes++;}
   };
   DeferredStartup.start(cb);DeferredStartup.start(cb);
   if(mode.equals("looper-delay")){Thread.sleep(80);check(calls==0,"early Looper");Looper.main=new Looper();}
   long deadline=System.nanoTime()+7000000000L;boolean first=true;
-  while(System.nanoTime()<deadline&&calls==0&&report==null){
+  while(System.nanoTime()<deadline&&refreshes==0&&report==null){
    Handler.Entry task=Handler.queue.poll(100,TimeUnit.MILLISECONDS);
    if(task!=null){task.run();if(first&&mode.equals("after-bind")){check(calls==0,"early Application");ActivityThread.app=new org.lsposed.manager.App();}first=false;}
   }
@@ -59,13 +60,14 @@ public class DeferredStartupTest {
   else check(calls==1,"initializer count");
   if(mode.equals("timeout"))check(report.contains("timed out"),"timeout missing");
   if(mode.equals("refuse"))check(report!=null&&report.contains("refused"),"native failure lost");
+  check(refreshes==(calls==1&&!mode.equals("refuse")?1:0),"refresh must follow successful initialization exactly once");
   Thread.sleep(80);check(Handler.queue.isEmpty(),"persistent retry remains");
   for(Thread t:Thread.getAllStackTraces().keySet())check(!t.getName().equals("VivoMiuixShaderInit"),"worker remains");
   System.out.println("PASS "+mode);
  }
 }''','utf8')
 classes=out/'classes';classes.mkdir(exist_ok=True)
-subprocess.run([str(java/'javac.exe'),'--release','8','-Xlint:-options','-cp',str(boot),'-d',str(classes),str(root/'src/DeferredStartup.java'),str(test)],check=True)
+subprocess.run([str(java/'javac.exe'),'--release','8','-Xlint:-options','-cp',str(boot),'-d',str(classes),str(root/'src/DeferredStartup.java'),str(root/'src/ShaderRefresh.java'),str(test)],check=True)
 results=[]
 for mode in ['ready','after-bind','looper-delay','ordinary','refuse','reject','timeout']:
  run=subprocess.run([str(java/'java.exe'),'-Xbootclasspath/a:'+str(boot),'-cp',str(classes),'com.axuan.vivomiuix.DeferredStartupTest',mode],check=True,capture_output=True,text=True,timeout=10)

@@ -1,6 +1,6 @@
 id=vivo_miuix_shader_fix
 name=vivo Miuix Shader Fix
-version=v1.3.2
-versionCode=6
+version=v1.5.0
+versionCode=20
 author=Axuan
 description=Preserves RuntimeShader copies in com.android.shell on vivo, fixing Miuix parasitic manager dark-mode corners and glass. Requires Zygisk. arm64.

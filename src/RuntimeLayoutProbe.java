@@ -1,8 +1,8 @@
 package com.axuan.vivomiuix;
 
-/** Instance JNI witnesses avoid static class-initialization resolution stubs. */
+/** Uncommon JNI ABI avoids ART reusing a boot image's precompiled JNI stub. */
 public final class RuntimeLayoutProbe {
     public RuntimeLayoutProbe() {}
-    public native int first(int value);
-    public native int second(int value);
+    public native double first(long a,long b,long c,long d,long e,long f,long g,long h,long i,long j,long k,long l,long m,long n,long o,long p);
+    public native double second(long a,long b,long c,long d,long e,long f,long g,long h,long i,long j,long k,long l,long m,long n,long o,long p);
 }

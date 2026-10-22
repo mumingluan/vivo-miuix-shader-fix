@@ -320,13 +320,21 @@ public:
             data_samples.emplace_back(address, reinterpret_cast<uintptr_t>(probe.native_function));
             entry_samples.emplace_back(address, reinterpret_cast<uintptr_t>(probe.quick_entry));
         }
-        if (native_classes.size()<2 ||
-            !std::all_of(native_class_addresses.begin(),native_class_addresses.end(),[](const auto& group){return lsplant_layout_probe::stride(group,kPointerSize)==art_method_size;}) ||
-            data_samples[0].second == data_samples[1].second ||
-            !lsplant_layout_probe::pointer_offset(data_samples, art_method_size, data_offset) ||
-            !lsplant_layout_probe::pointer_offset(entry_samples, art_method_size, entry_point_offset) ||
+        bool groups_valid = native_classes.size() >= 2 &&
+            std::all_of(native_class_addresses.begin(),native_class_addresses.end(),[](const auto& group){return lsplant_layout_probe::stride(group,kPointerSize)==art_method_size;});
+        bool data_valid = lsplant_layout_probe::pointer_offset(data_samples, art_method_size, data_offset);
+        bool entry_valid = lsplant_layout_probe::pointer_offset(entry_samples, art_method_size, entry_point_offset);
+        if (!groups_valid || data_samples[0].second == data_samples[1].second || !data_valid || !entry_valid ||
             data_offset == entry_point_offset) {
-            LOGE("Missing/ambiguous JNI data/quick-entry layout"); return false;
+            LOGE("Missing/ambiguous JNI data/quick-entry layout: size=%zu groups=%d data=%d entry=%d", art_method_size, groups_valid, data_valid, entry_valid);
+            for (size_t i = 0; i < data_samples.size(); ++i) {
+                LOGE("JNI witness[%zu] method=%p native=%p quick=%p", i, reinterpret_cast<void*>(data_samples[i].first), reinterpret_cast<void*>(data_samples[i].second), reinterpret_cast<void*>(entry_samples[i].second));
+                for (size_t at = 0; at + sizeof(uintptr_t) <= art_method_size; at += sizeof(uintptr_t)) {
+                    uintptr_t word; std::memcpy(&word, reinterpret_cast<const void*>(data_samples[i].first + at), sizeof(word));
+                    LOGE("JNI witness[%zu]+%zu=%p", i, at, reinterpret_cast<void*>(word));
+                }
+            }
+            return false;
         }
 
         if (sdk_int >= kSdkMarshmallow) [[likely]] {

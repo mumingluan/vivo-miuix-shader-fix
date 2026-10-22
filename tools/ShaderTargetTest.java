@@ -21,8 +21,9 @@ public final class ShaderTargetTest {
    throw new AssertionError("Unsupported caller included");
   for(Class<?> c:new Class<?>[]{RuntimeLayoutProbe.class,RuntimeLayoutPeer.class}) {
    for(String n:new String[]{"first","second"}) {
-    Method m=c.getDeclaredMethod(n,int.class);
-    if(!Modifier.isNative(m.getModifiers())||Modifier.isStatic(m.getModifiers())||m.getReturnType()!=int.class)
+    Class<?>[] parameters=new Class<?>[16]; java.util.Arrays.fill(parameters,long.class);
+    Method m=c.getDeclaredMethod(n,parameters);
+    if(!Modifier.isNative(m.getModifiers())||Modifier.isStatic(m.getModifiers())||m.getReturnType()!=double.class)
      throw new AssertionError("JNI witness must use instance invocation");
    }
    c.getConstructor().newInstance();

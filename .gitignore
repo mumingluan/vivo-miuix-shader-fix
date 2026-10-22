@@ -25,3 +25,5 @@ local.properties
 .env*
 /module/bin/
 /module/zygisk/
+
+/module/lib/
